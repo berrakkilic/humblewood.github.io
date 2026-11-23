@@ -155,6 +155,10 @@ STR DEX CON INT WIS CHA
 9 (-1) 16 (+3) 12 (+1) 14 (+2) 11 (+0) 18 (+4)
 Saving Throws Dex +5, Cha +6
 Skills Acrobatics +5, Perception +2
+Damage Vulnerabilities fire
+Damage Resistances bludgeoning, piercing, and slashing from nonmagical attacks
+Damage Immunities poison
+Condition Immunities charmed, frightened
 Senses passive Perception 12
 Languages Common, Ignan
 Challenge 3 (700 XP)
@@ -170,6 +174,10 @@ assert.equal(imported.name, 'Ember Adept');
 assert.equal(imported.fields.cha, '18');
 assert.equal(imported.fields['save-cha'], '6');
 assert.equal(imported.fields['skill-acrobatics'], '5');
+assert.equal(imported.fields['damage-vulnerabilities'], 'fire');
+assert.equal(imported.fields['damage-resistances'], 'bludgeoning, piercing, and slashing from nonmagical attacks');
+assert.equal(imported.fields['damage-immunities'], 'poison');
+assert.equal(imported.fields['condition-immunities'], 'charmed, frightened');
 assert.equal(imported.attacks[0].bonus, '+6');
 assert.equal(imported.attacks[0].damage, '1d8+4 fire');
 assert(imported.spells.some(spell => spell.name === 'Fire Bolt' && spell.damage === '1d10 fire'));

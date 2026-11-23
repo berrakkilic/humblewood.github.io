@@ -2,7 +2,8 @@ function registerSceneHandlers(socket, room) {
   const {
     broadcastState, cleanDoodlePath, cleanFogShape, cloneJson, defaultState, deny,
     doodleAuthorKey, emitNpcRoster, emitSavedScenes, emitSceneUpdate, isDm, pointToSegmentDistance,
-    markSceneDirty, normalizeToken, persistState, publicDoodlePath, setSceneDirty, STATE_LIMITS,
+    markSceneDirty, normalizeToken, persistState, persistStateNow, persistSavedScene, deleteSavedScene,
+    publicDoodlePath, setSceneDirty, STATE_LIMITS,
     snapCoordinateToCell, syncCharacterTokens, syncNpcRosterFromTokens
   } = room;
   const { io, state } = room;
@@ -24,7 +25,7 @@ function registerSceneHandlers(socket, room) {
 
   function emitDoodleRedraw(layer) {
     const paths = doodlePathsFor(layer);
-    io.emit(layer === 'corner' ? 'scene:doodleCorner:redrawAll' : 'scene:doodle:redrawAll', paths.map(publicDoodlePath));
+    room.broadcastToRoom(layer === 'corner' ? 'scene:doodleCorner:redrawAll' : 'scene:doodle:redrawAll', paths.map(publicDoodlePath));
   }
 
   function undoDoodleAction(layer) {
@@ -97,7 +98,7 @@ function registerSceneHandlers(socket, room) {
     emitSceneUpdate();
   });
 
-  socket.on('scene:save', ({ name } = {}) => {
+  socket.on('scene:save', async ({ name } = {}) => {
     if (!isDm(socket)) return deny(socket, 'Only the Dungeon Master can save scenes.');
     const requestedName = String(name || '').trim().slice(0, 80);
     if (!requestedName) return deny(socket, 'Give the scene a name first.');
@@ -107,6 +108,8 @@ function registerSceneHandlers(socket, room) {
     if (!existingName && Object.keys(state.savedScenes).length >= STATE_LIMITS.savedScenes) {
       return deny(socket, 'The saved scene limit has been reached. Delete an old scene first.');
     }
+    const previousScenes = cloneJson(state.savedScenes);
+    const previousActiveSceneName = state.activeSceneName;
     state.savedScenes[safeName] = {
       name: safeName,
       savedAt: Date.now(),
@@ -115,41 +118,81 @@ function registerSceneHandlers(socket, room) {
       initiative: cloneJson(state.initiative)
     };
     state.activeSceneName = safeName;
+    try {
+      await persistSavedScene(safeName);
+    } catch (error) {
+      state.savedScenes = previousScenes;
+      state.activeSceneName = previousActiveSceneName;
+      console.error('Could not save scene:', error.message);
+      return deny(socket, 'The scene could not be saved right now. Please try again.');
+    }
     setSceneDirty(false);
-    persistState();
     emitSavedScenes();
-    io.emit('scene:active', { name: safeName });
+    room.broadcastToRoom('scene:active', { name: safeName });
     socket.emit('scene:saved', { name: safeName });
   });
 
-  socket.on('scene:load', ({ name } = {}) => {
+  socket.on('scene:load', async ({ name } = {}) => {
     if (!isDm(socket)) return deny(socket, 'Only the Dungeon Master can load scenes.');
     const saved = state.savedScenes[String(name || '')];
     if (!saved) return deny(socket, 'That saved scene no longer exists.');
-    state.scene = { ...defaultState.scene, ...cloneJson(saved.scene) };
-    state.tokens = cloneJson(saved.tokens || []);
-    state.tokens.forEach(normalizeToken);
-    state.initiative = { ...defaultState.initiative, ...cloneJson(saved.initiative || {}) };
-    if (!Array.isArray(state.initiative.entries)) state.initiative.entries = [];
-    state.activeSceneName = saved.name;
-    syncNpcRosterFromTokens(state.tokens, true);
-    Object.values(state.characters).forEach(character => syncCharacterTokens(character));
-    setSceneDirty(false);
-    persistState();
+    const previous = {
+      scene: cloneJson(state.scene),
+      tokens: cloneJson(state.tokens),
+      initiative: cloneJson(state.initiative),
+      characters: cloneJson(state.characters),
+      npcs: cloneJson(state.npcs),
+      activeSceneName: state.activeSceneName,
+      sceneDirty: state.sceneDirty
+    };
+    try {
+      state.scene = { ...defaultState.scene, ...cloneJson(saved.scene) };
+      state.tokens = cloneJson(saved.tokens || []);
+      state.tokens.forEach(normalizeToken);
+      state.initiative = { ...defaultState.initiative, ...cloneJson(saved.initiative || {}) };
+      if (!Array.isArray(state.initiative.entries)) state.initiative.entries = [];
+      state.activeSceneName = saved.name;
+      state.sceneDirty = false;
+      syncNpcRosterFromTokens(state.tokens, true);
+      Object.values(state.characters).forEach(character => syncCharacterTokens(character));
+      await persistStateNow();
+    } catch (error) {
+      Object.assign(state, previous);
+      try {
+        await persistStateNow();
+      } catch (rollbackError) {
+        console.error('Could not restore the previous scene in storage:', rollbackError.message);
+      }
+      broadcastState();
+      emitNpcRoster();
+      if (previous.sceneDirty) room.broadcastToRoom('scene:dirty', { dirty: true });
+      console.error('Could not load scene:', error.message);
+      return deny(socket, 'The scene could not be loaded right now. Please try again.');
+    }
+    if (previous.sceneDirty) room.broadcastToRoom('scene:dirty', { dirty: false });
     broadcastState();
     emitNpcRoster();
-    io.emit('scene:loaded', { name: saved.name });
+    room.broadcastToRoom('scene:loaded', { name: saved.name });
   });
 
-  socket.on('scene:delete', ({ name } = {}) => {
+  socket.on('scene:delete', async ({ name } = {}) => {
     if (!isDm(socket)) return deny(socket, 'Only the Dungeon Master can delete saved scenes.');
     const safeName = String(name || '');
     if (!state.savedScenes[safeName]) return;
+    const previousScene = cloneJson(state.savedScenes[safeName]);
+    const previousActiveSceneName = state.activeSceneName;
     delete state.savedScenes[safeName];
     if (state.activeSceneName === safeName) state.activeSceneName = null;
-    persistState();
+    try {
+      await deleteSavedScene(safeName);
+    } catch (error) {
+      state.savedScenes[safeName] = previousScene;
+      state.activeSceneName = previousActiveSceneName;
+      console.error('Could not delete scene:', error.message);
+      return deny(socket, 'The scene could not be deleted right now. Please try again.');
+    }
     emitSavedScenes();
-    io.emit('scene:active', { name: state.activeSceneName });
+    room.broadcastToRoom('scene:active', { name: state.activeSceneName });
     socket.emit('scene:deleted', { name: safeName });
   });
 
@@ -174,7 +217,7 @@ function registerSceneHandlers(socket, room) {
     state.scene.fogEnabled = !!enabled;
     markSceneDirty();
     persistState();
-    io.emit('scene:fog:update', { enabled: state.scene.fogEnabled, shapes: state.scene.fogShapes });
+    room.broadcastToRoom('scene:fog:update', { enabled: state.scene.fogEnabled, shapes: state.scene.fogShapes });
   });
 
   socket.on('scene:fog:add', requested => {
@@ -185,7 +228,7 @@ function registerSceneHandlers(socket, room) {
     state.scene.fogShapes = state.scene.fogShapes.slice(-500);
     markSceneDirty();
     persistState();
-    io.emit('scene:fog:update', { enabled: state.scene.fogEnabled, shapes: state.scene.fogShapes });
+    room.broadcastToRoom('scene:fog:update', { enabled: state.scene.fogEnabled, shapes: state.scene.fogShapes });
   });
 
   socket.on('scene:fog:undo', () => {
@@ -193,7 +236,7 @@ function registerSceneHandlers(socket, room) {
     state.scene.fogShapes.pop();
     markSceneDirty();
     persistState();
-    io.emit('scene:fog:update', { enabled: state.scene.fogEnabled, shapes: state.scene.fogShapes });
+    room.broadcastToRoom('scene:fog:update', { enabled: state.scene.fogEnabled, shapes: state.scene.fogShapes });
   });
 
   socket.on('scene:fog:reset', () => {
@@ -201,7 +244,7 @@ function registerSceneHandlers(socket, room) {
     state.scene.fogShapes = [];
     markSceneDirty();
     persistState();
-    io.emit('scene:fog:update', { enabled: state.scene.fogEnabled, shapes: state.scene.fogShapes });
+    room.broadcastToRoom('scene:fog:update', { enabled: state.scene.fogEnabled, shapes: state.scene.fogShapes });
   });
 
   socket.on('scene:doodle:add', requested => {
@@ -215,7 +258,7 @@ function registerSceneHandlers(socket, room) {
     state.scene.doodlePaths = state.scene.doodlePaths.slice(-1000);
     markSceneDirty();
     persistState();
-    io.emit('scene:doodle:add', publicDoodlePath(doodlePath));
+    room.broadcastToRoom('scene:doodle:add', publicDoodlePath(doodlePath));
   });
 
   socket.on('scene:doodle:undo', () => {
@@ -250,7 +293,7 @@ function registerSceneHandlers(socket, room) {
     rememberDoodleAction('map', { type: 'erase', path: removed, index: nearestIndex });
     markSceneDirty();
     persistState();
-    io.emit('scene:doodle:redrawAll', state.scene.doodlePaths.map(publicDoodlePath));
+    room.broadcastToRoom('scene:doodle:redrawAll', state.scene.doodlePaths.map(publicDoodlePath));
   });
 
   socket.on('scene:doodle:clear', () => {
@@ -262,7 +305,7 @@ function registerSceneHandlers(socket, room) {
     state.scene.doodlePaths = [];
     markSceneDirty();
     persistState();
-    io.emit('scene:doodle:clear');
+    room.broadcastToRoom('scene:doodle:clear');
   });
 
   socket.on('scene:doodleCorner:add', requested => {
@@ -274,7 +317,7 @@ function registerSceneHandlers(socket, room) {
     state.scene.doodleCornerPaths = state.scene.doodleCornerPaths.slice(-500);
     markSceneDirty();
     persistState();
-    io.emit('scene:doodleCorner:add', publicDoodlePath(doodlePath));
+    room.broadcastToRoom('scene:doodleCorner:add', publicDoodlePath(doodlePath));
   });
 
   socket.on('scene:doodleCorner:undo', () => {
@@ -304,7 +347,7 @@ function registerSceneHandlers(socket, room) {
     rememberDoodleAction('corner', { type: 'erase', path: removed, index: nearestIndex });
     markSceneDirty();
     persistState();
-    io.emit('scene:doodleCorner:redrawAll', state.scene.doodleCornerPaths.map(publicDoodlePath));
+    room.broadcastToRoom('scene:doodleCorner:redrawAll', state.scene.doodleCornerPaths.map(publicDoodlePath));
   });
 
   socket.on('scene:doodleCorner:clear', () => {
@@ -327,7 +370,7 @@ function registerSceneHandlers(socket, room) {
     }
     markSceneDirty();
     persistState();
-    io.emit('scene:doodleCorner:redrawAll', state.scene.doodleCornerPaths.map(publicDoodlePath));
+    room.broadcastToRoom('scene:doodleCorner:redrawAll', state.scene.doodleCornerPaths.map(publicDoodlePath));
   });
 }
 

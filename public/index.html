@@ -50,6 +50,10 @@
         <label for="confirm-password-input">Confirm password</label>
         <input type="password" id="confirm-password-input" autocomplete="new-password" placeholder="Type it again">
       </div>
+      <div class="field hidden" id="invite-code-field">
+        <label for="invite-code-input">Room invitation code</label>
+        <input type="text" id="invite-code-input" autocomplete="off" placeholder="Optional when signing in">
+      </div>
       <p class="auth-help" id="auth-help">Sign in from any device. This device will stay signed in for 30 days.</p>
     </div>
 
@@ -67,6 +71,11 @@
     </div>
     <div class="topbar-right">
       <span id="presence-list"></span>
+      <div class="room-switcher hidden" id="room-switcher-wrap">
+        <label for="room-switcher">Room</label>
+        <select id="room-switcher" aria-label="Switch room"></select>
+        <button class="btn-ghost dm-only" id="create-room-btn" type="button">New room</button>
+      </div>
       <button class="topbar-roll-btn" id="topbar-roll-btn" type="button">🎲 Roll</button>
       <div class="topbar-player-actions player-only">
         <button class="topbar-safety-btn" id="player-safety-btn" type="button" title="Anonymous request for a 15-minute break">⏸ Need a break</button>
@@ -391,6 +400,12 @@
           <button class="btn-ghost" id="refresh-accounts-btn" type="button">Refresh</button>
         </div>
         <div class="account-list" id="account-list"></div>
+        <div class="account-reset-row">
+          <button class="btn-ghost" id="create-player-invite-btn" type="button">Create player invite</button>
+          <input type="text" id="player-invite-code" readonly placeholder="New invite code appears here">
+          <button class="btn-ghost" id="copy-player-invite-btn" type="button">Copy code</button>
+        </div>
+        <p class="auth-help" id="player-invite-status" aria-live="polite"></p>
         <div class="account-reset-row">
           <input type="text" id="reset-account-username" placeholder="Username">
           <input type="password" id="reset-account-password" placeholder="New password (8+ characters)">
@@ -857,6 +872,10 @@
             </div>
 
             <input type="hidden" id="sf-spell-list" value="[]">
+            <input type="hidden" id="sf-damage-vulnerabilities" value="">
+            <input type="hidden" id="sf-damage-resistances" value="">
+            <input type="hidden" id="sf-damage-immunities" value="">
+            <input type="hidden" id="sf-condition-immunities" value="">
             <div class="field spell-list-field">
               <div class="spell-list-heading">
                 <label>Spells & cantrips</label>
@@ -1445,6 +1464,7 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
+<script src="/room-config.js"></script>
 <script src="/js/map-geometry.js"></script>
 <script src="/js/combat-state.js"></script>
 <script src="/js/character-rules.js"></script>

@@ -465,6 +465,10 @@
     const languages = lineValue(text, 'Languages', ['Challenge']);
     const skillsText = lineValue(text, 'Skills', ['Damage Vulnerabilities', 'Damage Resistances', 'Damage Immunities', 'Condition Immunities', 'Senses', 'Languages', 'Challenge']);
     const savesText = lineValue(text, 'Saving Throws', ['Skills', 'Damage Vulnerabilities', 'Damage Resistances', 'Damage Immunities', 'Condition Immunities', 'Senses', 'Languages', 'Challenge']);
+    const damageVulnerabilities = lineValue(text, 'Damage Vulnerabilities', ['Damage Resistances', 'Damage Immunities', 'Condition Immunities', 'Senses', 'Languages', 'Challenge']);
+    const damageResistances = lineValue(text, 'Damage Resistances', ['Damage Immunities', 'Condition Immunities', 'Senses', 'Languages', 'Challenge']);
+    const damageImmunities = lineValue(text, 'Damage Immunities', ['Condition Immunities', 'Senses', 'Languages', 'Challenge']);
+    const conditionImmunities = lineValue(text, 'Condition Immunities', ['Senses', 'Languages', 'Challenge']);
     const passive = Number(senses.match(/passive Perception\s*(\d+)/i)?.[1]) || 10 + abilityModifiers.wis;
     const firstSection = text.search(/\n(?:Actions|Bonus Actions|Reactions|Legendary Actions)\s*(?:\n|$)/i);
     const challengeEnd = text.search(/Challenge\s*:?[^\n]*(?:\n|$)/i);
@@ -497,6 +501,10 @@
       'hitdice': hpMatch?.[2]?.replace(/\s+/g, '') || '', 'hitdice-left': '0',
       'passive-perception': String(passive),
       languages,
+      'damage-vulnerabilities': damageVulnerabilities,
+      'damage-resistances': damageResistances,
+      'damage-immunities': damageImmunities,
+      'condition-immunities': conditionImmunities,
       'racial-traits': traits,
       'attacks-notes': actionSections,
       notes: `Imported stat block${challenge ? ` · CR ${challenge}` : ''}`,

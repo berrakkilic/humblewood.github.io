@@ -207,6 +207,10 @@ header.topbar {
 header.topbar h1 { color: #fdf9ee; font-size: 22px; }
 header.topbar .tagline { font-family: cursive; font-size: 18px; color: var(--gold); margin-left: 10px; }
 .topbar-right { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; min-width: 0; gap: 14px; font-size: 14px; }
+.room-switcher { display: flex; align-items: center; gap: 6px; }
+.room-switcher label { color: rgba(255,255,255,.78); font-size: 12px; }
+.room-switcher select { max-width: 190px; border: 1px solid rgba(255,255,255,.35); border-radius: 999px; background: rgba(255,255,255,.14); color: #fff; padding: 6px 10px; }
+.room-switcher select option { color: #2b3428; }
 .topbar-player-actions { display: flex; align-items: center; gap: 7px; }
 .topbar-safety-btn, .topbar-question-btn, .topbar-notifications-btn, .topbar-logout-btn {
   border-radius: 999px; padding: 6px 11px; font-weight: 700; cursor: pointer; white-space: nowrap;

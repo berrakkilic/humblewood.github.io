@@ -1,6 +1,8 @@
 // GENERATED FILE — edit frontend/app/**/*.ts, then run npm run build:frontend.
 (() => {
-  const socket = io({ autoConnect: false });
+  const savedRoomId = localStorage.getItem("humblewood.roomId");
+  const selectedRoomId = savedRoomId || (window.HUMBLEWOOD_DEFAULT_ROOM_ID ? String(window.HUMBLEWOOD_DEFAULT_ROOM_ID) : null);
+  const socket = selectedRoomId ? io(`/room/${encodeURIComponent(selectedRoomId)}`, { autoConnect: false }) : io({ autoConnect: false });
   const {
     clampScale,
     fitStageInViewport,
@@ -285,6 +287,10 @@
   const usernameInput = getRequiredInput("username-input");
   const confirmPasswordInput = getRequiredInput("confirm-password-input");
   const dmPinInput = getRequiredInput("dm-pin-input");
+  const inviteCodeInput = getRequiredInput("invite-code-input");
+  const inviteCodeField = getRequiredElement("#invite-code-field");
+  const roomSwitcher = getRequiredElement("#room-switcher");
+  const roomSwitcherWrap = getRequiredElement("#room-switcher-wrap");
   roleDmButton.onclick = () => setRole("dm");
   rolePlayerButton.onclick = () => setRole("player");
   authLoginButton.onclick = () => setAuthMode("login");
@@ -298,6 +304,7 @@
     dmPinField.classList.toggle("hidden", role !== "dm");
     playerAuthFields.classList.toggle("hidden", role !== "player");
     nameField.classList.toggle("hidden", role === "player" && authMode === "login");
+    inviteCodeField.classList.toggle("hidden", role !== "player");
     joinError.textContent = "";
   }
   function setAuthMode(mode) {
@@ -308,8 +315,9 @@
     authRegisterButton.setAttribute("aria-pressed", String(mode === "register"));
     nameField.classList.toggle("hidden", myRole === "player" && mode === "login");
     confirmPasswordField.classList.toggle("hidden", mode !== "register");
+    inviteCodeField.classList.toggle("hidden", myRole !== "player");
     passwordInput.autocomplete = mode === "register" ? "new-password" : "current-password";
-    authHelp.textContent = mode === "register" ? "Create one account, then use it anywhere you play. This device will stay signed in for 30 days." : "Sign in from any device. This device will stay signed in for 30 days; if you forget your password, ask the DM to reset it.";
+    authHelp.textContent = mode === "register" ? "Create one account with a player invitation from your DM. This device will stay signed in for 30 days." : "Sign in from any device. Use a room invitation to join another room. This device will stay signed in for 30 days; if you forget your password, ask the DM to reset it.";
     joinError.textContent = "";
   }
   joinButton.onclick = async () => {
@@ -334,11 +342,18 @@
           username: myUsername,
           password,
           authMode,
-          dmPin: dmPinInput.value
+          dmPin: dmPinInput.value,
+          inviteCode: inviteCodeInput.value.trim(),
+          roomId: selectedRoomId
         })
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.ok) throw new Error(result.message || "Could not join the table.");
+      if (result.roomId && String(result.roomId) !== selectedRoomId) {
+        localStorage.setItem("humblewood.roomId", String(result.roomId));
+        window.location.reload();
+        return;
+      }
       awaitingSessionResume = true;
       socket.disconnect();
       socket.connect();
@@ -367,6 +382,11 @@
     }
     awaitingSessionResume = false;
     myRole = result.role;
+    if (result.roomId && String(result.roomId) !== selectedRoomId) {
+      localStorage.setItem("humblewood.roomId", String(result.roomId));
+      window.location.reload();
+      return;
+    }
     myName = result.name;
     myUsername = result.username || "";
     if (myRole === "player") authMode = "login";
@@ -374,6 +394,7 @@
     passwordInput.value = "";
     confirmPasswordInput.value = "";
     dmPinInput.value = "";
+    inviteCodeInput.value = "";
     getRequiredElement("#join-screen").style.display = "none";
     getRequiredElement("#app").style.display = "flex";
     document.body.setAttribute("data-role", myRole);
@@ -385,7 +406,79 @@
     }
     renderDmPrivateRollMode();
     if (myRole === "dm") socket.emit("accounts:list");
+    void refreshRoomSwitcher(result.roomId);
   });
+  async function refreshRoomSwitcher(activeRoomId) {
+    try {
+      const response = await fetch("/api/rooms", { credentials: "same-origin", cache: "no-store" });
+      if (!response.ok) return;
+      const result = await response.json();
+      if (!Array.isArray(result.rooms)) return;
+      roomSwitcher.innerHTML = "";
+      result.rooms.forEach((room) => {
+        const option = document.createElement("option");
+        option.value = room.id == null ? "" : String(room.id);
+        option.textContent = room.name;
+        roomSwitcher.appendChild(option);
+      });
+      const selected = activeRoomId ?? result.activeRoomId ?? selectedRoomId;
+      roomSwitcher.value = selected == null ? "" : String(selected);
+      roomSwitcherWrap.classList.toggle("hidden", result.rooms.length < 2 && myRole !== "dm");
+    } catch (error) {
+      console.warn("Room list could not be loaded:", error.message);
+    }
+  }
+  roomSwitcher.addEventListener("change", async () => {
+    const nextRoomId = roomSwitcher.value;
+    if (!nextRoomId || nextRoomId === selectedRoomId) return;
+    roomSwitcher.disabled = true;
+    try {
+      const response = await fetch("/api/rooms/active", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roomId: Number(nextRoomId) })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.ok) throw new Error(result.message || "That room could not be selected.");
+      localStorage.setItem("humblewood.roomId", nextRoomId);
+      window.location.reload();
+    } catch (error) {
+      roomSwitcher.disabled = false;
+      showToast(error.message || "That room could not be selected.");
+      void refreshRoomSwitcher();
+    }
+  });
+  getRequiredButton("create-room-btn").onclick = async () => {
+    const name = window.prompt("What should this room be called?")?.trim();
+    if (!name) return;
+    const button = getRequiredButton("create-room-btn");
+    button.disabled = true;
+    try {
+      const response = await fetch("/api/rooms", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.ok) throw new Error(result.message || "That room could not be created.");
+      const activeResponse = await fetch("/api/rooms/active", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roomId: result.room.id })
+      });
+      const activeResult = await activeResponse.json().catch(() => ({}));
+      if (!activeResponse.ok || !activeResult.ok) throw new Error(activeResult.message || "The new room was created but could not be opened.");
+      localStorage.setItem("humblewood.roomId", String(result.room.id));
+      window.location.reload();
+    } catch (error) {
+      button.disabled = false;
+      showToast(error.message || "That room could not be created.");
+      void refreshRoomSwitcher();
+    }
+  };
   socket.on("connect", () => {
     socket.emit("session:resume");
   });
@@ -681,6 +774,11 @@
     getRequiredInput("reset-account-password").value = "";
     showToast(`Password reset for ${username}.`);
   });
+  socket.on("room:invite:created", ({ code, expiresAt }) => {
+    getRequiredInput("player-invite-code").value = code;
+    const expires = new Date(expiresAt).toLocaleDateString();
+    getRequiredElement("#player-invite-status").textContent = `One-use invite created. Expires ${expires}. Share it with the player; it is only shown here once.`;
+  });
   function renderPlayerAccounts(accounts) {
     const list = getRequiredElement("#account-list");
     list.innerHTML = "";
@@ -699,6 +797,21 @@
     });
   }
   getRequiredButton("refresh-accounts-btn").onclick = () => socket.emit("accounts:list");
+  getRequiredButton("create-player-invite-btn").onclick = () => {
+    getRequiredInput("player-invite-code").value = "";
+    getRequiredElement("#player-invite-status").textContent = "Creating invite\u2026";
+    socket.emit("room:invite:create");
+  };
+  getRequiredButton("copy-player-invite-btn").onclick = async () => {
+    const code = getRequiredInput("player-invite-code").value;
+    if (!code) return showToast("Create an invite first.");
+    try {
+      await navigator.clipboard.writeText(code);
+      showToast("Invite code copied.");
+    } catch {
+      showToast("Could not copy the invite code. Select and copy it manually.");
+    }
+  };
   getRequiredButton("reset-account-password-btn").onclick = () => {
     const username = getRequiredInput("reset-account-username").value.trim();
     const password = getRequiredInput("reset-account-password").value;

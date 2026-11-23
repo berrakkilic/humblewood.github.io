@@ -1,41 +1,55 @@
 function registerJukeboxHandlers(socket, room) {
-  const { deny, io, isDm, normalizeJukebox, persistState, state } = room;
+  const { cloneJson, deny, io, isDm, normalizeJukebox, persistJukebox, state } = room;
 
-  socket.on('jukebox:setPlaylist', playlist => {
+  async function saveJukebox(previous, replacePlaylist = false) {
+    const attempted = cloneJson(state.jukebox);
+    try {
+      await persistJukebox(replacePlaylist);
+    } catch (error) {
+      if (JSON.stringify(state.jukebox) === JSON.stringify(attempted)) state.jukebox = previous;
+      console.error('Could not save jukebox state:', error.message);
+      return false;
+    }
+    room.broadcastToRoom('jukebox:update', cloneJson(state.jukebox));
+    return true;
+  }
+
+  socket.on('jukebox:setPlaylist', async playlist => {
     if (!isDm(socket)) return deny(socket, 'Only the Dungeon Master can edit the playlist.');
     if (!Array.isArray(playlist)) return deny(socket, 'The playlist must be a list of tracks.');
+    const previous = cloneJson(state.jukebox);
     const normalized = normalizeJukebox({ ...state.jukebox, playlist });
     if (normalized.playlist.length !== playlist.length) {
+      state.jukebox = previous;
       return deny(socket, 'The playlist contains an invalid or duplicate track.');
     }
     state.jukebox = normalized;
-    persistState();
-    io.emit('jukebox:update', state.jukebox);
+    await saveJukebox(previous, true);
   });
 
-  socket.on('jukebox:play', ({ index } = {}) => {
+  socket.on('jukebox:play', async ({ index } = {}) => {
     if (!isDm(socket)) return deny(socket, 'Only the Dungeon Master can control playback.');
+    const previous = cloneJson(state.jukebox);
     state.jukebox.currentIndex = Math.max(0, Math.min(state.jukebox.playlist.length - 1, Number(index) || 0));
     state.jukebox.isPlaying = true;
     state.jukebox.startedAt = Date.now();
     state.jukebox.seek = 0;
-    persistState();
-    io.emit('jukebox:update', state.jukebox);
+    await saveJukebox(previous);
   });
 
-  socket.on('jukebox:pause', () => {
+  socket.on('jukebox:pause', async () => {
     if (!isDm(socket)) return deny(socket, 'Only the Dungeon Master can control playback.');
+    const previous = cloneJson(state.jukebox);
     state.jukebox.isPlaying = false;
-    persistState();
-    io.emit('jukebox:update', state.jukebox);
+    await saveJukebox(previous);
   });
 
-  socket.on('jukebox:resume', () => {
+  socket.on('jukebox:resume', async () => {
     if (!isDm(socket)) return deny(socket, 'Only the Dungeon Master can control playback.');
+    const previous = cloneJson(state.jukebox);
     state.jukebox.isPlaying = true;
     state.jukebox.startedAt = Date.now();
-    persistState();
-    io.emit('jukebox:update', state.jukebox);
+    await saveJukebox(previous);
   });
 }
 

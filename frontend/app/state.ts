@@ -1,6 +1,10 @@
 /** Shared browser dependencies, application state, and constants. */
 
-const socket = io({ autoConnect: false });
+const savedRoomId = localStorage.getItem('humblewood.roomId');
+const selectedRoomId = savedRoomId || (window.HUMBLEWOOD_DEFAULT_ROOM_ID ? String(window.HUMBLEWOOD_DEFAULT_ROOM_ID) : null);
+const socket = selectedRoomId
+  ? io(`/room/${encodeURIComponent(selectedRoomId)}`, { autoConnect: false })
+  : io({ autoConnect: false });
 const {
   clampScale,
   fitStageInViewport,

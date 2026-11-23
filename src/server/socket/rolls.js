@@ -1,12 +1,12 @@
 function registerRollHandlers(socket, room) {
   const {
     deny, emitCharacterUpdate, isDm, markSceneDirty, normalizeCharacter,
-    ownsCharacter, persistState, syncCharacterTokens, syncCombatFields,
+    ownsCharacter, persistRoll, syncCharacterTokens, syncCombatFields,
     upsertInitiativeEntry
   } = room;
   const { io, state } = room;
 
-  socket.on('roll:make', (payload = {}) => {
+  socket.on('roll:make', async (payload = {}) => {
     if (!socket.data.identified) return deny(socket, 'Join the table before rolling.');
     const privateRoll = payload.private === true;
     if (privateRoll && !isDm(socket)) return deny(socket, 'Only the Dungeon Master can make private rolls.');
@@ -87,8 +87,12 @@ function registerRollHandlers(socket, room) {
       socket.emit('roll:private', entry);
       return;
     }
-    state.rollLog.unshift(entry);
-    state.rollLog = state.rollLog.slice(0, 15);
+    try {
+      await persistRoll(entry, socket.data.userId || null);
+    } catch (error) {
+      console.error('Could not save roll:', error.message);
+      return deny(socket, 'That roll could not be saved right now. Please try again.');
+    }
     if (payload.initiativeName && sides === 20 && (isDm(socket) || payload.initiativeName === character?.name)) {
       const initiativeToken = rollToken || state.tokens.find(item => (
         npc ? item.npcId === npc.id : item.characterName === payload.initiativeName
@@ -100,7 +104,7 @@ function registerRollHandlers(socket, room) {
       });
       if (initiativeEntry) {
         markSceneDirty();
-        io.emit('initiative:update', state.initiative);
+        room.broadcastToRoom('initiative:update', state.initiative);
       }
     }
     if (payload.concentrationFor && character?.name === payload.concentrationFor && entry.targetDc && !entry.success) {
@@ -110,8 +114,7 @@ function registerRollHandlers(socket, room) {
       emitCharacterUpdate(character);
       syncCharacterTokens(character);
     }
-    persistState();
-    io.emit('roll:made', entry);
+    room.broadcastToRoom('roll:made', entry);
   });
 }
 

@@ -11,6 +11,11 @@
     "typecheck:frontend:strict": "tsc -p tsconfig.frontend.strict.json --pretty false",
     "watch:frontend": "node scripts/watch-frontend.js",
     "dev:server": "node --watch server.js",
+    "migrate:mysql": "node scripts/migrate-mysql.js",
+    "import:accounts:mysql": "node scripts/import-accounts-mysql.js",
+    "import:room:mysql": "node scripts/import-room-mysql.js",
+    "import:features:mysql": "node scripts/import-room-features-mysql.js",
+    "import:snapshot:mysql": "node scripts/import-room-snapshot-mysql.js",
     "check": "npm run build:frontend && node scripts/check-syntax.js && node test/frontend-structure.js",
     "test": "npm run check && node test/router.js && node test/map-geometry.js && node test/combat-state.js && node test/character-rules.js && node test/creation-presets.js && node test/almanac.js && node test/shop-purchase.js && node test/room-state.js && node test/integration.js"
   },
@@ -21,6 +26,7 @@
     "@libsql/client": "^0.17.4",
     "express": "^5.2.1",
     "multer": "^2.2.0",
+    "mysql2": "^3.24.6",
     "socket.io": "^4.8.3"
   },
   "devDependencies": {

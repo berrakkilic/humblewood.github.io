@@ -1,4 +1,5 @@
 interface Window {
+  HUMBLEWOOD_DEFAULT_ROOM_ID: number | null;
   HumblewoodAlmanac: HumblewoodAlmanacApi;
   HumblewoodAlmanacData: AlmanacCategory[];
   HumblewoodCharacterRules: CharacterRulesApi;
@@ -171,9 +172,14 @@ interface FrontendElementMap {
   'password-input': HTMLInputElement;
   'confirm-password-field': HTMLElement;
   'confirm-password-input': HTMLInputElement;
+  'invite-code-field': HTMLElement;
+  'invite-code-input': HTMLInputElement;
   'join-btn': HTMLButtonElement;
   'app': HTMLElement;
   'presence-list': HTMLElement;
+  'room-switcher-wrap': HTMLElement;
+  'room-switcher': HTMLSelectElement;
+  'create-room-btn': HTMLButtonElement;
   'topbar-roll-btn': HTMLButtonElement;
   'player-safety-btn': HTMLButtonElement;
   'player-question-btn': HTMLButtonElement;
@@ -297,6 +303,10 @@ interface FrontendElementMap {
   'account-admin': HTMLElement;
   'refresh-accounts-btn': HTMLButtonElement;
   'account-list': HTMLElement;
+  'create-player-invite-btn': HTMLButtonElement;
+  'player-invite-code': HTMLInputElement;
+  'copy-player-invite-btn': HTMLButtonElement;
+  'player-invite-status': HTMLElement;
   'reset-account-username': HTMLInputElement;
   'reset-account-password': HTMLInputElement;
   'reset-account-password-btn': HTMLButtonElement;
@@ -996,7 +1006,7 @@ type FrontendSocketEvents = {
   'library:broadcast:clear': [];
   'scene:doodleCorner:undo': [];
   'scene:doodleCorner:clear': [];
-  'identify:result': [{ ok: boolean; message?: string; role?: 'dm' | 'player'; name?: string; username?: string }];
+  'identify:result': [{ ok: boolean; message?: string; role?: 'dm' | 'player'; name?: string; username?: string; roomId?: number | null }];
   'session:result': [{ ok: boolean; message?: string }];
   'scene:dirty': [{ dirty: boolean }];
   'scene:fog:update': [{ enabled: boolean; shapes: SocketFogShape[] }];
@@ -1023,6 +1033,7 @@ type FrontendSocketEvents = {
   'question:submitted': [];
   'notifications:update': [SocketNotification[]];
   'account:passwordReset': [{ username: string }];
+  'room:invite:created': [{ code: string; expiresAt: number }];
   'puzzle:update': [{ fileId: string; state: Record<string, unknown> | null; updatedAt: number }];
   'scene:doodle:add': [SocketDoodlePath];
   'scene:doodle:clear': [];
@@ -1035,6 +1046,7 @@ type FrontendSocketEmitEvents = {
   'identify': [{ role: 'dm' | 'player'; name?: string; username?: string; password?: string; pin?: string }];
   'session:resume': [];
   'accounts:list': [];
+  'room:invite:create': [];
   'account:resetPassword': [{ username: string; password: string }];
   'scene:setMap': [{ mapUrl: string | null; mapName: string }];
   'scene:setGrid': [SocketSceneGridUpdate];
@@ -1115,6 +1127,7 @@ interface SocketLike {
 }
 
 declare function io(options?: Record<string, unknown>): SocketLike;
+declare function io(uri: string, options?: Record<string, unknown>): SocketLike;
 
 // Event delegation in the legacy UI intentionally starts at EventTarget. The
 // handlers guard their selectors at runtime before using the returned element.

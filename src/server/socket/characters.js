@@ -143,7 +143,7 @@ function registerCharacterHandlers(socket, room) {
       state.tokens
         .filter(token => token.characterName === originalName)
         .forEach(token => { token.characterName = name; });
-      io.emit('character:remove', { name: originalName });
+      room.broadcastToRoom('character:remove', { name: originalName });
     }
     state.characters[name] = sheet;
     syncCharacterTokens(sheet);
@@ -159,9 +159,9 @@ function registerCharacterHandlers(socket, room) {
     state.tokens = state.tokens.filter(token => token.characterName !== name);
     removeInitiativeForTokenIds(removedTokenIds);
     persistState();
-    io.emit('character:remove', { name });
-    removedTokenIds.forEach(id => io.emit('token:remove', { id }));
-    io.emit('initiative:update', state.initiative);
+    room.broadcastToRoom('character:remove', { name });
+    removedTokenIds.forEach(id => room.broadcastToRoom('token:remove', { id }));
+    room.broadcastToRoom('initiative:update', state.initiative);
   });
 
   socket.on('character:claim', ({ name } = {}) => {
@@ -209,7 +209,7 @@ function registerCharacterHandlers(socket, room) {
       if (character.hp <= 0) combat.rage.active = false;
       if (combat.concentration && effectiveAmount > 0) {
         const dc = Math.max(10, Math.floor(effectiveAmount / 2));
-        for (const client of io.sockets.sockets.values()) {
+        for (const client of room.connectedSockets()) {
           if (ownsCharacter(client, character)) {
             client.emit('concentration:required', { name: character.name, damage: effectiveAmount, dc });
           }

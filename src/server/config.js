@@ -15,6 +15,7 @@ function loadConfig(rootDir) {
     port: Number(process.env.PORT) || 3000,
     nodeEnv,
     dmPin: configuredDmPin || 'humblewood',
+    mysqlUrl: String(process.env.MYSQL_URL || '').trim(),
     dataDir,
     musicDir: process.env.MUSIC_DIR || path.join(dataDir, 'music'),
     uploadDir: process.env.UPLOAD_DIR || path.join(rootDir, 'public', 'uploads'),
