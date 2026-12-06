@@ -173,7 +173,8 @@ async function main() {
              reactions,combat_state,legacy_data,user_id,created_by,legacy_key)
            VALUES (${Array(29).fill('?').join(',')})`,
           [roomId, true, String(character.name || legacyKey).slice(0, 255), character.portraitUrl || null,
-            null, 'Medium', character.species || character.race || null, character.charClass || null,
+            null, 'Medium', character.charClass || character.fields?.class || null,
+            character.species || character.race || null,
             String(character.maxHp ?? character.hp ?? 0), numeric(character.hp), numeric(character.tempHp),
             character.ac == null ? null : numeric(character.ac), toJson(character.speed, null),
             numeric(abilities.str ?? character.fields?.str, 10), numeric(abilities.dex ?? character.fields?.dex, 10),
@@ -200,7 +201,7 @@ async function main() {
              combat_state,legacy_data,created_by,legacy_key)
            VALUES (?,FALSE,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           [roomId, String(npc.name || 'Unnamed NPC').slice(0, 255), npc.imageUrl || sheet.portraitUrl || null,
-            'Medium', sheet.species || null, sheet.charClass || null, String(npc.maxHp ?? npc.hp ?? 0),
+            'Medium', sheet.charClass || fields.class || null, sheet.species || null, String(npc.maxHp ?? npc.hp ?? 0),
             numeric(npc.hp), numeric(npc.tempHp), numeric(npc.ac), toJson(sheet.speed || npc.speed, null),
             numeric(abilities.str, 10), numeric(abilities.dex, 10), numeric(abilities.con, 10),
             numeric(abilities.int, 10), numeric(abilities.wis, 10), numeric(abilities.cha, 10),

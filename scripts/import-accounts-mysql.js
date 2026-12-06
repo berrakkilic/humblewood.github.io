@@ -8,7 +8,7 @@ async function main() {
 
   const dataDir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
   const source = createClient({ url: require('url').pathToFileURL(path.join(dataDir, 'local.db')).href });
-  const target = await mysql.createConnection({ uri: mysqlUrl });
+  const target = await mysql.createConnection({ uri: mysqlUrl, timezone: 'Z' });
   try {
     const [versions] = await target.execute(
       'SELECT version FROM schema_migrations WHERE version = ?',

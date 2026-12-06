@@ -181,6 +181,18 @@ so later normalization can be performed without losing source values.
 broadcast, puzzle states, notifications, shop stock, and compact legacy room
 flags. It records version `004_import_room_features` transactionally.
 
+`npm run validate:import:mysql` performs read-only parity checks between
+`DATA_DIR/local.db` and `MYSQL_URL`. Run it after the MySQL app has started once,
+so the runtime has completed its compatibility normalization of legacy
+statblock data into relational actions, spells, proficiencies, and inventory
+links. It compares counts and key relationships, exact account hashes and salts,
+preserved statblock payloads, scene map/grid/fog/doodle values, token payloads
+and positions, inventory ordering and container links, initiative entries, and
+the imported roll, library, jukebox, puzzle, notification, and shop-stock
+payloads. It reports match counts and never prints credentials or campaign
+field values. Point it only at a clean validation database; it does not change
+either database.
+
 `npm run import:snapshot:mysql` can archive the original full room JSON in the
 temporary `room_state_snapshots` table and records version
 `005_import_room_state_snapshot`. The MySQL runtime no longer reads or writes
