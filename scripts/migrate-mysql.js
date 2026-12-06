@@ -8,7 +8,8 @@ const MIGRATIONS = [
   '003_room_active_file',
   '004_room_state_snapshots',
   '005_jukebox_source',
-  '006_character_class_uniqueness'
+  '006_character_class_uniqueness',
+  '007_statblock_item_links'
 ];
 const MIGRATION_DIR = path.join(__dirname, '..', 'migrations', 'mysql');
 
@@ -78,6 +79,19 @@ async function main() {
           }
           alreadyPresent = true;
         }
+      }
+      if (version === '007_statblock_item_links') {
+        const [columns] = await connection.execute(
+          `SELECT column_name FROM information_schema.columns
+           WHERE table_schema=DATABASE() AND table_name='statblock_items'
+             AND column_name IN ('id','ordering','container_statblock_item_id')`
+        );
+        const [constraints] = await connection.execute(
+          `SELECT constraint_name FROM information_schema.key_column_usage
+           WHERE constraint_schema=DATABASE() AND table_name='statblock_items'
+             AND constraint_name='fk_statblock_items_container'`
+        );
+        alreadyPresent = columns.length === 3 && constraints.length > 0;
       }
       if (!alreadyPresent) {
         const sql = fs.readFileSync(path.join(MIGRATION_DIR, `${version}.sql`), 'utf8');

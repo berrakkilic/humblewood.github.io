@@ -1671,11 +1671,13 @@ function createRoom({ dataDir, dmPin, io, uploadDir, mysqlPool = null, roomId = 
     }
     const [inventoryRows] = await mysqlPool.execute(
       `SELECT sb.legacy_key,i.id,i.name,i.description,i.is_container,i.resets_on,i.charges,i.visibility,
-        si.amount,si.location,si.usage_state
+        si.amount,si.location,si.ordering,si.usage_state,
+        JSON_UNQUOTE(JSON_EXTRACT(parent_si.usage_state,'$.inventoryItem.id')) AS container_id
        FROM statblock_items si JOIN statblocks sb ON sb.id=si.statblock_id
        JOIN items i ON i.id=si.item_id
+       LEFT JOIN statblock_items parent_si ON parent_si.id=si.container_statblock_item_id
        WHERE sb.room_id=? AND (sb.legacy_key LIKE 'character:%' OR sb.legacy_key LIKE 'npc:%')
-       ORDER BY sb.id,JSON_EXTRACT(si.usage_state,'$.ordering'),i.id`, [mysqlRoomId]
+       ORDER BY sb.id,si.ordering,si.id`, [mysqlRoomId]
     );
     const inventoryByLegacyKey = new Map();
     for (const inventoryRow of inventoryRows) {
@@ -1692,7 +1694,7 @@ function createRoom({ dataDir, dmPin, io, uploadDir, mysqlPool = null, roomId = 
         qty: Math.max(0, Number(inventoryRow.amount) || 0),
         location: inventoryRow.location === 'CARRIED' ? 'carried' : 'backpack',
         isContainer: !!inventoryRow.is_container,
-        containerId: usageState.containerId ?? storedItem.containerId ?? null,
+        containerId: inventoryRow.container_id == null ? null : String(inventoryRow.container_id),
         usage: {
           max,
           remaining: Math.max(0, Math.min(max, Number(usage.remaining ?? max) || 0)),
@@ -1700,7 +1702,7 @@ function createRoom({ dataDir, dmPin, io, uploadDir, mysqlPool = null, roomId = 
         }
       };
       const list = inventoryByLegacyKey.get(inventoryRow.legacy_key) || [];
-      list.push({ ordering: Number(usageState.ordering) || 0, item });
+      list.push({ ordering: Number(inventoryRow.ordering) || 0, item });
       inventoryByLegacyKey.set(inventoryRow.legacy_key, list);
     }
     for (const entries of inventoryByLegacyKey.values()) entries.sort((left, right) => left.ordering - right.ordering);
@@ -2075,6 +2077,8 @@ function createRoom({ dataDir, dmPin, io, uploadDir, mysqlPool = null, roomId = 
         const items = Array.isArray(inventory) ? inventory : [];
         await connection.execute('DELETE FROM statblock_items WHERE statblock_id=?', [statblockId]);
         const usedItemIds = new Set();
+        const inventoryLinkIdByLegacyItemId = new Map();
+        const pendingInventoryContainers = [];
         for (let ordering = 0; ordering < items.length; ordering += 1) {
           const item = items[ordering];
           const key = inventoryDefinitionKey(item);
@@ -2093,16 +2097,33 @@ function createRoom({ dataDir, dmPin, io, uploadDir, mysqlPool = null, roomId = 
             if (!itemByDefinition.has(key)) itemByDefinition.set(key, itemId);
           }
           usedItemIds.add(itemId);
+          const itemPayload = cloneJson(item);
+          delete itemPayload.containerId;
           const usageState = {
             version: 1,
-            ordering,
-            containerId: item.containerId || null,
-            inventoryItem: item
+            inventoryItem: itemPayload
           };
-          await connection.execute(
-            `INSERT INTO statblock_items (statblock_id,item_id,amount,location,usage_state) VALUES (?,?,?,?,?)`,
+          const [inventoryLinkResult] = await connection.execute(
+            `INSERT INTO statblock_items
+              (statblock_id,item_id,amount,location,ordering,usage_state) VALUES (?,?,?,?,?,?)`,
             [statblockId, itemId, Math.max(0, Number(item.qty) || 0),
-              item.location === 'carried' ? 'CARRIED' : 'BACKPACK', JSON.stringify(usageState)]
+              item.location === 'carried' ? 'CARRIED' : 'BACKPACK', ordering, JSON.stringify(usageState)]
+          );
+          const inventoryLinkId = Number(inventoryLinkResult.insertId);
+          if (item.id != null) inventoryLinkIdByLegacyItemId.set(String(item.id), inventoryLinkId);
+          pendingInventoryContainers.push({
+            inventoryLinkId,
+            containerId: item.containerId == null ? null : String(item.containerId)
+          });
+        }
+        for (const pending of pendingInventoryContainers) {
+          const parentLinkId = pending.containerId
+            ? inventoryLinkIdByLegacyItemId.get(pending.containerId)
+            : null;
+          if (!parentLinkId) continue;
+          await connection.execute(
+            'UPDATE statblock_items SET container_statblock_item_id=? WHERE id=? AND statblock_id=?',
+            [parentLinkId, pending.inventoryLinkId, statblockId]
           );
         }
         const skills = isPlayer ? (record.skills || {}) : (record.sheet?.skills || {});

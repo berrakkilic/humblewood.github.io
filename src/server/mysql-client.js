@@ -15,7 +15,7 @@ function createMysqlClient(mysqlUrl) {
     await pool.query('SELECT 1');
     const [rows] = await pool.execute(
       'SELECT version FROM schema_migrations WHERE version = ?',
-      ['006_character_class_uniqueness']
+      ['007_statblock_item_links']
     );
     if (!rows.length) {
       throw new Error('MySQL schema is not current. Run npm run migrate:mysql first.');

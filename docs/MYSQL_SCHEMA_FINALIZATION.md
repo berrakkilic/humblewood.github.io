@@ -258,9 +258,11 @@ shape reconstructed from the action link.
 Character and NPC inventories now load from and save to `items` and
 `statblock_items`. Reusable room item definitions can be linked to multiple
 statblocks; amount, carried/backpack location, usage, list order, and container
-parent remain specific to each statblock link. The link's versioned `usage_state`
-preserves these per-inventory values until the schema gains dedicated ordering
-and container columns.
+parent remain specific to each statblock link. `statblock_items.ordering` and
+the self-referencing `container_statblock_item_id` store order and container
+relationships; migration `007_statblock_item_links` backfills them from the
+previous `usage_state` JSON. Versioned `usage_state` now holds only the flexible
+per-inventory item payload.
 
 Character and NPC spellcasting now loads from and saves to
 `spellcasting_details` and `spells`. Spell definitions, preparation flags,
@@ -341,6 +343,9 @@ relational identity and ownership remain in columns/tables.
 - `puzzle_states.state`, `shop_stock.stock_state`, `notifications.payload`,
   `spells`/`items` usage and variable dice results retain their feature-specific
   nested values. Their room/entity/user relationships remain relational.
+- `statblock_items.usage_state` (version 1): `{ "inventoryItem": { ... } }`
+  preserves flexible inventory item values; order and container relationships
+  live in relational columns on the link row.
 - `statblocks.legacy_data` holds source fields not yet represented by a column
   or a named JSON contract. It is migration compatibility data, not a
   permanent replacement for modeling fields used by the application. MySQL
@@ -348,7 +353,8 @@ relational identity and ownership remain in columns/tables.
 
 ## DDL notes
 
-The initial DDL is in `migrations/mysql/001_initial_schema.sql`. It includes
+The initial DDL is in `migrations/mysql/001_initial_schema.sql`, with later
+changes in numbered migrations including `007_statblock_item_links`. It includes
 the normalized fields found in the character and NPC normalizers, preserves
 their flexible sheet fields and combat/reaction state, and uses composite
 room-aware foreign keys for scene membership. The invite table supports
