@@ -2,7 +2,7 @@ function registerTokenHandlers(socket, room) {
   const {
     CONDITIONS, applyNpcToToken, cloneJson, controlsToken, deny, emitCharacterUpdate,
     emitNpcRoster, emitSavedScenes, emitToken, isDm, markSceneDirty, normalizeCharacter,
-    normalizeNpc, normalizeToken, npcFromToken, persistState, publicToken,
+    normalizeNpc, normalizeToken, npcFromToken, persistState, persistSavedScene, publicToken,
     removeInitiativeForTokenIds, resetLongRestItemUsage, snapCoordinateToCell,
     syncNpcFromToken, uniqueTokenLabel, STATE_LIMITS
   } = room;
@@ -106,7 +106,7 @@ function registerTokenHandlers(socket, room) {
     token.y = Math.max(-5000, Math.min(50000, Number(y)));
     markSceneDirty();
     persistState();
-    io.emit('token:move', { id, x: token.x, y: token.y });
+    room.broadcastToRoom('token:move', { id, x: token.x, y: token.y });
   });
 
   socket.on('token:update', (updated = {}) => {
@@ -131,8 +131,8 @@ function registerTokenHandlers(socket, room) {
     removeInitiativeForTokenIds([id]);
     markSceneDirty();
     persistState();
-    io.emit('token:remove', { id });
-    io.emit('initiative:update', state.initiative);
+    room.broadcastToRoom('token:remove', { id });
+    room.broadcastToRoom('initiative:update', state.initiative);
   });
 
   socket.on('token:duplicate', ({ id } = {}) => {
@@ -211,7 +211,7 @@ function registerTokenHandlers(socket, room) {
     emitNpcRoster();
   });
 
-  socket.on('npc:update', (requested = {}) => {
+  socket.on('npc:update', async (requested = {}) => {
     if (!isDm(socket)) return deny(socket, 'Only the Dungeon Master can edit NPCs.');
     const existing = state.npcs[String(requested.id || '')];
     if (!existing) return deny(socket, 'That NPC no longer exists.');
@@ -275,14 +275,19 @@ function registerTokenHandlers(socket, room) {
         .filter(entry => saved.tokens.some(token => token.id === entry.tokenId && token.npcId === updated.id))
         .forEach(entry => { entry.name = updated.name; });
     });
+    for (const saved of Object.values(state.savedScenes)) {
+      try { await persistSavedScene(saved.name); } catch (error) {
+        console.error('Could not update saved scene NPC data:', error.message);
+      }
+    }
     markSceneDirty();
     persistState();
     emitNpcRoster();
-    io.emit('initiative:update', state.initiative);
+    room.broadcastToRoom('initiative:update', state.initiative);
     socket.emit('npc:saved', { id: updated.id, name: updated.name });
   });
 
-  socket.on('npc:delete', ({ id } = {}) => {
+  socket.on('npc:delete', async ({ id } = {}) => {
     if (!isDm(socket)) return deny(socket, 'Only the Dungeon Master can delete NPCs.');
     const npcId = String(id || '');
     const npc = state.npcs[npcId];
@@ -296,10 +301,15 @@ function registerTokenHandlers(socket, room) {
       removeInitiativeForTokenIds(savedIds, saved.initiative);
     });
     delete state.npcs[npcId];
+    for (const saved of Object.values(state.savedScenes)) {
+      try { await persistSavedScene(saved.name); } catch (error) {
+        console.error('Could not remove NPC from saved scene:', error.message);
+      }
+    }
     if (removedTokenIds.length) markSceneDirty();
     persistState();
-    removedTokenIds.forEach(tokenId => io.emit('token:remove', { id: tokenId }));
-    io.emit('initiative:update', state.initiative);
+    removedTokenIds.forEach(tokenId => room.broadcastToRoom('token:remove', { id: tokenId }));
+    room.broadcastToRoom('initiative:update', state.initiative);
     emitNpcRoster();
     emitSavedScenes();
     socket.emit('npc:deleted', { id: npcId, name: npc.name });

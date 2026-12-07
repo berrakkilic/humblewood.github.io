@@ -13,8 +13,9 @@ function cookieValue(header, name) {
 
 function registerAuthHandlers(socket, room) {
   const {
-    authSessionIdentity, authenticateIdentity, db, deny, emitOnlineUsers, isDm, makePasswordRecord,
-    normalizeUsername, publicStateFor, revokeAuthSessionsForUsername, validPassword
+    authSessionIdentity, authenticateIdentity, createPlayerInvite, deny, emitOnlineUsers, isDm,
+    listPlayerAccounts, makePasswordRecord, normalizeUsername, publicStateFor,
+    resetPlayerPassword, validPassword
   } = room;
 
   const authAttemptsByAddress = room.authAttemptsByAddress || new Map();
@@ -55,10 +56,12 @@ function registerAuthHandlers(socket, room) {
     if (socket.data.authAttempts >= 10) setTimeout(() => socket.disconnect(true), 150);
   };
 
-  const completeIdentity = (identity, restored = false) => {
+  const completeIdentity = async (identity, restored = false) => {
+    await room.joinRoomChannel(socket);
     socket.data.role = identity.role;
     socket.data.name = identity.name;
     socket.data.username = identity.username || null;
+    socket.data.userId = identity.userId || null;
     socket.data.identified = true;
     socket.data.authAttempts = 0;
     socket.emit('identify:result', {
@@ -66,10 +69,11 @@ function registerAuthHandlers(socket, room) {
       role: identity.role,
       name: identity.name,
       username: identity.username || null,
+      roomId: identity.roomId || room.roomId,
       restored
     });
     socket.emit('state:full', publicStateFor(socket));
-    room.io.emit('presence', { role: identity.role, name: identity.name, connected: true });
+    room.broadcastToRoom('presence', { role: identity.role, name: identity.name, connected: true });
     emitOnlineUsers();
   };
 
@@ -86,7 +90,7 @@ function registerAuthHandlers(socket, room) {
         return rejectIdentity(result.message);
       }
       clearAddressFailures();
-      completeIdentity(result, false);
+      await completeIdentity(result, false);
     } catch (error) {
       console.error('Account sign-in failed:', error.message);
       rejectIdentity('The account could not be checked right now. Please try again.');
@@ -99,7 +103,7 @@ function registerAuthHandlers(socket, room) {
       const token = cookieValue(socket.request?.headers?.cookie, AUTH_COOKIE_NAME);
       const identity = token ? await authSessionIdentity(token) : null;
       if (!identity) return socket.emit('session:result', { ok: false });
-      completeIdentity(identity, true);
+      await completeIdentity(identity, true);
       socket.emit('session:result', { ok: true });
     } catch (error) {
       console.error('Session restore failed:', error.message);
@@ -110,15 +114,21 @@ function registerAuthHandlers(socket, room) {
   socket.on('accounts:list', async () => {
     if (!isDm(socket)) return deny(socket, 'Only the Dungeon Master can view player accounts.');
     try {
-      const result = await db.execute('SELECT username, display_name, created_at FROM player_accounts ORDER BY display_name COLLATE NOCASE');
-      socket.emit('accounts:update', result.rows.map(row => ({
-        username: String(row.username),
-        displayName: String(row.display_name),
-        createdAt: Number(row.created_at)
-      })));
+      socket.emit('accounts:update', await listPlayerAccounts());
     } catch (error) {
       console.error('Could not list accounts:', error.message);
       deny(socket, 'Player accounts could not be loaded right now.');
+    }
+  });
+
+  socket.on('room:invite:create', async () => {
+    if (!isDm(socket)) return deny(socket, 'Only the Dungeon Master can create player invitations.');
+    try {
+      const invite = await createPlayerInvite(socket.data.userId || 1);
+      socket.emit('room:invite:created', invite);
+    } catch (error) {
+      console.error('Could not create player invitation:', error.message);
+      deny(socket, 'A player invitation could not be created right now.');
     }
   });
 
@@ -127,17 +137,10 @@ function registerAuthHandlers(socket, room) {
     const username = normalizeUsername(requestedUsername);
     if (!validPassword(password)) return deny(socket, 'The new password must be between 8 and 128 characters.');
     try {
-      const existing = await db.execute({
-        sql: 'SELECT username FROM player_accounts WHERE username = ?',
-        args: [username]
-      });
-      if (!existing.rows.length) return deny(socket, 'No player account uses that username.');
       const passwordRecord = await makePasswordRecord(password);
-      await db.execute({
-        sql: 'UPDATE player_accounts SET password_hash = ?, salt = ? WHERE username = ?',
-        args: [passwordRecord.passwordHash, passwordRecord.salt, username]
-      });
-      await revokeAuthSessionsForUsername(username);
+      if (!(await resetPlayerPassword(username, passwordRecord))) {
+        return deny(socket, 'No player account uses that username.');
+      }
       socket.emit('account:passwordReset', { username });
     } catch (error) {
       console.error('Could not reset account password:', error.message);

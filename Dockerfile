@@ -28,6 +28,8 @@ RUN groupadd --gid 10001 humblewood \
 # Copy only runtime files; keep source, tests, and build tools out of the image.
 COPY --chown=humblewood:humblewood server.js ./server.js
 COPY --chown=humblewood:humblewood src ./src
+COPY --chown=humblewood:humblewood scripts ./scripts
+COPY --chown=humblewood:humblewood migrations ./migrations
 COPY --chown=humblewood:humblewood public ./public
 COPY --from=frontend-build --chown=humblewood:humblewood /app/public/app.js /app/public/app.js
 COPY --from=frontend-build --chown=humblewood:humblewood /app/public/app.js.map /app/public/app.js.map

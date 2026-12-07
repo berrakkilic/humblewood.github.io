@@ -10,7 +10,7 @@ function registerLibraryHandlers(socket, room) {
     updatePuzzleState,
     isDm,
     normalizeLibrary,
-    persistState,
+    persistLibrary,
     removeLibraryFileAsset,
     scheduleLibraryBroadcastExpiry,
     state,
@@ -23,7 +23,18 @@ function registerLibraryHandlers(socket, room) {
     return false;
   }
 
-  socket.on('library:folder:create', (requested = {}) => {
+  async function saveLibrary() {
+    try {
+      await persistLibrary();
+      return true;
+    } catch (error) {
+      console.error('Could not save library:', error.message);
+      deny(socket, 'The library could not be saved right now. Please try again.');
+      return false;
+    }
+  }
+
+  socket.on('library:folder:create', async (requested = {}) => {
     if (!requireDm()) return;
     normalizeLibrary(state.library);
     const name = String(requested.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
@@ -45,11 +56,11 @@ function registerLibraryHandlers(socket, room) {
       createdAt: Date.now()
     });
     state.library.folders.push(folder);
-    persistState();
+    if (!(await saveLibrary())) return;
     emitLibraryUpdate();
   });
 
-  socket.on('library:folder:rename', (requested = {}) => {
+  socket.on('library:folder:rename', async (requested = {}) => {
     if (!requireDm()) return;
     const folder = state.library.folders.find(entry => entry.id === String(requested.id || ''));
     if (!folder) return deny(socket, 'That folder no longer exists.');
@@ -59,11 +70,11 @@ function registerLibraryHandlers(socket, room) {
       return deny(socket, 'A folder with that name already exists here.');
     }
     folder.name = name;
-    persistState();
+    if (!(await saveLibrary())) return;
     emitLibraryUpdate();
   });
 
-  socket.on('library:folder:delete', (requested = {}) => {
+  socket.on('library:folder:delete', async (requested = {}) => {
     if (!requireDm()) return;
     const folder = state.library.folders.find(entry => entry.id === String(requested.id || ''));
     if (!folder) return deny(socket, 'That folder no longer exists.');
@@ -75,11 +86,11 @@ function registerLibraryHandlers(socket, room) {
       if (file.folderId === folder.id) file.folderId = parentId;
     });
     state.library.folders = state.library.folders.filter(entry => entry.id !== folder.id);
-    persistState();
+    if (!(await saveLibrary())) return;
     emitLibraryUpdate();
   });
 
-  socket.on('library:file:add', (requested = {}) => {
+  socket.on('library:file:add', async (requested = {}) => {
     if (!requireDm()) return;
     normalizeLibrary(state.library);
     const folderId = String(requested.folderId || '').trim().slice(0, 120) || null;
@@ -100,22 +111,22 @@ function registerLibraryHandlers(socket, room) {
       return deny(socket, 'The library file limit has been reached.');
     }
     state.library.files.push(file);
-    persistState();
+    if (!(await saveLibrary())) return;
     emitLibraryUpdate();
   });
 
-  socket.on('library:file:rename', (requested = {}) => {
+  socket.on('library:file:rename', async (requested = {}) => {
     if (!requireDm()) return;
     const file = state.library.files.find(entry => entry.id === String(requested.id || ''));
     if (!file) return deny(socket, 'That file no longer exists.');
     const name = String(requested.name || '').trim().replace(/\s+/g, ' ').slice(0, 160);
     if (!name) return deny(socket, 'Give the file a name first.');
     file.name = name;
-    persistState();
+    if (!(await saveLibrary())) return;
     emitLibraryUpdate();
   });
 
-  socket.on('library:file:move', (requested = {}) => {
+  socket.on('library:file:move', async (requested = {}) => {
     if (!requireDm()) return;
     const file = state.library.files.find(entry => entry.id === String(requested.id || ''));
     if (!file) return deny(socket, 'That file no longer exists.');
@@ -124,22 +135,22 @@ function registerLibraryHandlers(socket, room) {
       return deny(socket, 'That destination folder no longer exists.');
     }
     file.folderId = folderId;
-    persistState();
+    if (!(await saveLibrary())) return;
     emitLibraryUpdate();
   });
 
-  socket.on('library:file:delete', (requested = {}) => {
+  socket.on('library:file:delete', async (requested = {}) => {
     if (!requireDm()) return;
     const index = state.library.files.findIndex(entry => entry.id === String(requested.id || ''));
     if (index === -1) return deny(socket, 'That file no longer exists.');
     const [file] = state.library.files.splice(index, 1);
-    if (state.library.broadcast?.fileId === file.id) clearLibraryBroadcast();
+    if (state.library.broadcast?.fileId === file.id) await clearLibraryBroadcast(false);
     if (!state.library.files.some(entry => entry.url === file.url)) removeLibraryFileAsset(file);
-    persistState();
+    if (!(await saveLibrary())) return;
     emitLibraryUpdate();
   });
 
-  socket.on('library:broadcast', (requested = {}) => {
+  socket.on('library:broadcast', async (requested = {}) => {
     if (!requireDm()) return;
     const file = state.library.files.find(entry => entry.id === String(requested.fileId || ''));
     if (!file) return deny(socket, 'That library file no longer exists.');
@@ -153,15 +164,20 @@ function registerLibraryHandlers(socket, room) {
       startedAt,
       expiresAt: duration ? startedAt + duration * 1000 : 0
     };
-    persistState();
+    if (!(await saveLibrary())) return;
     scheduleLibraryBroadcastExpiry();
     emitLibraryBroadcast();
     emitPuzzleState(file.id);
   });
 
-  socket.on('library:broadcast:clear', () => {
+  socket.on('library:broadcast:clear', async () => {
     if (!requireDm()) return;
-    clearLibraryBroadcast();
+    try {
+      await clearLibraryBroadcast();
+    } catch (error) {
+      console.error('Could not clear library broadcast:', error.message);
+      deny(socket, 'The shared library file could not be cleared right now.');
+    }
   });
 
   socket.on('puzzle:request', () => {
@@ -170,7 +186,7 @@ function registerLibraryHandlers(socket, room) {
     if (fileId) emitPuzzleState(fileId, socket);
   });
 
-  socket.on('puzzle:update', (requested = {}) => {
+  socket.on('puzzle:update', async (requested = {}) => {
     if (!socket.data?.identified) return deny(socket, 'Identify this session before changing a puzzle.');
     const active = state.library?.broadcast;
     if (!active?.fileId) return deny(socket, 'No shared puzzle is active.');
@@ -178,8 +194,13 @@ function registerLibraryHandlers(socket, room) {
     if (requestedFileId && requestedFileId !== active.fileId) {
       return deny(socket, 'That puzzle is not currently shared.');
     }
-    if (!updatePuzzleState(active.fileId, requested.state)) {
-      return deny(socket, 'The puzzle state could not be synchronized.');
+    try {
+      if (!(await updatePuzzleState(active.fileId, requested.state))) {
+        return deny(socket, 'The puzzle state could not be synchronized.');
+      }
+    } catch (error) {
+      console.error('Could not save puzzle state:', error.message);
+      deny(socket, 'The puzzle state could not be saved right now. Please try again.');
     }
   });
 }

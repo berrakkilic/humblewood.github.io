@@ -4,14 +4,47 @@ services:
     container_name: humblewood-table
     ports:
       - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
     environment:
       NODE_ENV: production
       DM_PIN: ${DM_PIN:?Set DM_PIN to a unique value before starting the container}
+      # This can be different depending how you connect to the db
+      DB_HOST: db
+      DB_USER: ${DB_USER:-humblewood}
+      DB_PASSWORD: ${DB_PASSWORD:-password}
+      DB_NAME: ${DB_NAME:-humblewood}
+      MYSQL_URL: ${MYSQL_URL:-mysql://${DB_USER:-humblewood}:${DB_PASSWORD:-password}@db:3306/${DB_NAME:-humblewood}}
     volumes:
       - humblewood-data:/app/data
       - humblewood-uploads:/app/public/uploads
     restart: unless-stopped
 
+  db:
+    image: mariadb:latest
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:-password}
+      MARIADB_DATABASE: ${DB_NAME:-humblewood}
+      MARIADB_USER: ${DB_USER:-humblewood}
+      MARIADB_PASSWORD: ${DB_PASSWORD:-password}
+    volumes:
+      - humblewood-db:/var/lib/mysql
+
+  adminer:
+    image: adminer
+    restart: unless-stopped
+    ports:
+      - 8080:8080
+
 volumes:
   humblewood-data:
   humblewood-uploads:
+  humblewood-db:

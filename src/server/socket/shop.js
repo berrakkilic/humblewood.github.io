@@ -90,7 +90,7 @@ function addToBackpack(inventory, item, plan) {
 
 function registerShopHandlers(socket, room) {
   const {
-    cloneJson, emitCharacterUpdate, normalizeCharacter, ownsCharacter, persistState
+    cloneJson, decrementShopStock, emitCharacterUpdate, normalizeCharacter, ownsCharacter, persistState
   } = room;
   const { io, state } = room;
 
@@ -104,7 +104,7 @@ function registerShopHandlers(socket, room) {
     });
   }
 
-  socket.on('shop:purchase', (payload = {}) => {
+  socket.on('shop:purchase', async (payload = {}) => {
     if (!socket.data.identified || socket.data.role !== 'player') {
       return result(payload, false, 'Only signed-in players can purchase items.');
     }
@@ -134,16 +134,26 @@ function registerShopHandlers(socket, room) {
     const inventoryPlan = planInventoryPurchase(character.inventory, item);
     if (inventoryPlan.error) return result(payload, false, inventoryPlan.error);
 
+    if (remainingStock !== null) {
+      try {
+        const nextStock = await decrementShopStock(item.id, item.initialStock);
+        if (nextStock === null) return result(payload, false, `${item.name} is sold out.`, { stock: 0 });
+        state.shopStock[item.id] = nextStock;
+      } catch (error) {
+        console.error('Could not reserve shop stock:', error.message);
+        return result(payload, false, 'The shop stock could not be checked right now. Please try again.');
+      }
+    }
     deductCoins(character.fields, item.priceCopper);
     addToBackpack(character.inventory, item, inventoryPlan);
-    if (remainingStock !== null) state.shopStock[item.id] = remainingStock - 1;
 
     persistState();
     emitCharacterUpdate(character);
-    if (remainingStock !== null) io.emit('shop:stock:update', cloneJson(state.shopStock));
+    const nextStock = remainingStock === null ? null : state.shopStock[item.id];
+    if (remainingStock !== null) room.broadcastToRoom('shop:stock:update', cloneJson(state.shopStock));
     result(payload, true, `${item.name} was added to ${character.name}’s backpack.`, {
       characterName: character.name,
-      stock: remainingStock === null ? null : remainingStock - 1
+      stock: nextStock
     });
   });
 }

@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const multer = require('multer');
 const { AUTH_COOKIE_NAME, cookieValue } = require('./socket/auth');
+const ROOM_COOKIE_NAME = 'humblewood_room';
 
 const FRONTEND_FILES = ['index.html', 'app.js', 'style.css'];
 const APP_ROUTES = ['/', '/map', '/characters', '/almanac', '/jukebox', '/library', '/dice'];
@@ -20,6 +21,19 @@ function authCookie(req, token, maxAge = AUTH_SESSION_MAX_AGE_SECONDS) {
   const secure = req.secure || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
   return [
     `${AUTH_COOKIE_NAME}=${encodeURIComponent(token || '')}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    secure ? 'Secure' : '',
+    `Max-Age=${Math.max(0, Number(maxAge) || 0)}`,
+    maxAge ? '' : 'Expires=Thu, 01 Jan 1970 00:00:00 GMT'
+  ].filter(Boolean).join('; ');
+}
+
+function roomCookie(req, roomId, maxAge = AUTH_SESSION_MAX_AGE_SECONDS) {
+  const secure = req.secure || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+  return [
+    `${ROOM_COOKIE_NAME}=${encodeURIComponent(roomId || '')}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
@@ -120,13 +134,18 @@ function createHttpApp(config, getRoom = () => null) {
   const authAttempts = new Map();
   let lastAuthAttemptPruneAt = 0;
 
+  function roomForRequest(req) {
+    const selectedId = cookieValue(req.headers.cookie, ROOM_COOKIE_NAME);
+    return selectedId ? getRoom(selectedId) : getRoom();
+  }
+
   async function dmIdentity(req) {
     const identity = await tableIdentity(req);
-    return identity?.role === 'dm' ? { room: getRoom(), identity } : null;
+    return identity?.role === 'dm' ? { room: roomForRequest(req), identity } : null;
   }
 
   async function tableIdentity(req) {
-    const room = getRoom();
+    const room = roomForRequest(req);
     const token = cookieValue(req.headers.cookie, AUTH_COOKIE_NAME);
     if (!room || !token) return null;
     return room.authSessionIdentity(token);
@@ -183,11 +202,16 @@ function createHttpApp(config, getRoom = () => null) {
     if (!room) return res.status(503).json({ ok: false, status: 'starting' });
     try {
       await room.ready;
+      if (room.mysqlReady) await room.mysqlReady;
       return res.json({ ok: true, status: 'ready' });
     } catch (error) {
       console.error('Readiness check failed:', error.message);
       return res.status(503).json({ ok: false, status: 'unavailable' });
     }
+  });
+  app.get('/room-config.js', (req, res) => {
+    const room = getRoom();
+    res.type('application/javascript').send(`window.HUMBLEWOOD_DEFAULT_ROOM_ID=${JSON.stringify(room?.roomId || null)};`);
   });
   // These paths must precede publicDir: uploadDir defaults to public/uploads,
   // so the general static handler would otherwise bypass this session check.
@@ -234,9 +258,19 @@ function createHttpApp(config, getRoom = () => null) {
     if (tooManyAuthAttempts(req)) {
       return res.status(429).json({ ok: false, message: 'Too many sign-in attempts. Please wait a few minutes.' });
     }
-    const room = getRoom();
+    const requestedRoomId = req.body?.roomId || cookieValue(req.headers.cookie, ROOM_COOKIE_NAME);
+    let room = requestedRoomId ? getRoom(requestedRoomId) : getRoom();
+    if (!room && req.body?.inviteCode) room = getRoom();
+    if (requestedRoomId && !room && !req.body?.inviteCode) return res.status(403).json({ ok: false, message: 'That room is not available.' });
     if (!room) return res.status(503).json({ ok: false, message: 'The table is still waking up. Please try again.' });
     try {
+      const inviteRoomId = req.body?.role === 'player' && req.body?.inviteCode
+        ? await room.resolveInviteRoomId(req.body.inviteCode)
+        : null;
+      if (inviteRoomId && Number(inviteRoomId) !== Number(room.roomId)) {
+        room = getRoom(inviteRoomId);
+        if (!room) return res.status(401).json({ ok: false, message: 'That invitation code is invalid, expired, or already used.' });
+      }
       const identity = await room.authenticateIdentity(req.body || {});
       if (!identity.ok) {
         recordAuthFailure(req);
@@ -246,13 +280,14 @@ function createHttpApp(config, getRoom = () => null) {
       const previousToken = cookieValue(req.headers.cookie, AUTH_COOKIE_NAME);
       if (previousToken) await room.revokeAuthSession(previousToken);
       const session = await room.createAuthSession(identity);
-      res.setHeader('Set-Cookie', authCookie(req, session.token));
+      res.setHeader('Set-Cookie', [authCookie(req, session.token), ...(room.roomId ? [roomCookie(req, room.roomId)] : [])]);
       return res.json({
         ok: true,
         role: identity.role,
         name: identity.name,
         username: identity.username || null,
-        expiresAt: session.expiresAt
+        expiresAt: session.expiresAt,
+        roomId: identity.roomId || room.roomId
       });
     } catch (error) {
       console.error('HTTP sign-in failed:', error.message);
@@ -262,7 +297,7 @@ function createHttpApp(config, getRoom = () => null) {
 
   app.get('/api/auth/session', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const room = getRoom();
+    const room = roomForRequest(req);
     const token = cookieValue(req.headers.cookie, AUTH_COOKIE_NAME);
     if (!room || !token) return res.status(401).json({ ok: false });
     try {
@@ -280,7 +315,7 @@ function createHttpApp(config, getRoom = () => null) {
 
   app.delete('/api/auth/session', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const room = getRoom();
+    const room = roomForRequest(req);
     const token = cookieValue(req.headers.cookie, AUTH_COOKIE_NAME);
     try {
       if (room && token) await room.revokeAuthSession(token);
@@ -289,6 +324,52 @@ function createHttpApp(config, getRoom = () => null) {
     }
     res.setHeader('Set-Cookie', authCookie(req, '', 0));
     return res.status(204).end();
+  });
+
+  app.get('/api/rooms', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const room = roomForRequest(req);
+      const token = cookieValue(req.headers.cookie, AUTH_COOKIE_NAME);
+      const identity = room && token ? await room.authSessionIdentity(token) : null;
+      if (!identity) return res.status(401).json({ ok: false, rooms: [] });
+      return res.json({ ok: true, rooms: await room.listRoomsForUser(identity.userId, identity.role), activeRoomId: room.roomId });
+    } catch (error) {
+      console.error('Room list could not be loaded:', error.message);
+      return res.status(503).json({ ok: false, rooms: [] });
+    }
+  });
+
+  app.post('/api/rooms', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const access = await dmIdentity(req);
+      if (!access) return res.status(403).json({ ok: false, message: 'Only the Dungeon Master can create rooms.' });
+      if (typeof getRoom.createRoomForDm !== 'function') {
+        return res.status(501).json({ ok: false, message: 'Room creation requires the MySQL runtime.' });
+      }
+      const created = await getRoom.createRoomForDm({ name: req.body?.name, createdBy: access.identity.userId });
+      return res.status(201).json({ ok: true, room: created });
+    } catch (error) {
+      console.error('Room creation failed:', error.message);
+      return res.status(400).json({ ok: false, message: error.message || 'That room could not be created.' });
+    }
+  });
+
+  app.post('/api/rooms/active', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const token = cookieValue(req.headers.cookie, AUTH_COOKIE_NAME);
+    const targetRoom = getRoom(req.body?.roomId);
+    if (!token || !targetRoom) return res.status(403).json({ ok: false, message: 'That room is not available.' });
+    try {
+      const identity = await targetRoom.authSessionIdentity(token);
+      if (!identity) return res.status(403).json({ ok: false, message: 'You are not a member of that room.' });
+      res.setHeader('Set-Cookie', roomCookie(req, targetRoom.roomId));
+      return res.json({ ok: true, roomId: targetRoom.roomId });
+    } catch (error) {
+      console.error('Room selection could not be checked:', error.message);
+      return res.status(503).json({ ok: false, message: 'That room could not be selected right now.' });
+    }
   });
 
   // Keep repositories that store the three original frontend files at the
@@ -371,7 +452,7 @@ function createHttpApp(config, getRoom = () => null) {
         }
       }
       access.room.persistState();
-      access.room.io.emit('jukebox:update', jukebox);
+      access.room.broadcastToRoom('jukebox:update', jukebox);
       return res.json({ ok: true, url });
     } catch (error) {
       return res.status(500).json({ error: 'The stored track could not be deleted.' });
