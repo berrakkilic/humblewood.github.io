@@ -148,6 +148,11 @@ imports before `MYSQL_URL` is enabled. Existing sessions are intentionally
 omitted. Runtime persistence has moved feature by feature to MySQL; the
 compatibility snapshot is now an optional archival recovery aid and is not read
 or written by the MySQL runtime. The MySQL runtime loads each existing room independently.
+
+Docker Compose waits for MariaDB's health check before starting the app, and the
+app retries transient MySQL connection failures during startup. A new empty
+database still needs the schema migration and SQLite imports run once before the
+app can start; startup does not silently create or import campaign data.
 Sign-in and session restore require membership in the selected room. Players
 can use a room invite while signing in to add an existing account to its room;
 new accounts join through the same one-use invite flow.
